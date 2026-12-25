@@ -55,11 +55,23 @@ pub fn admin_password_hash() -> &'static str {
 
 impl TestApp {
     pub fn new() -> Self {
-        Self::new_with_base_path("")
+        Self::with_options("", None, None)
     }
 
     /// App mounted under a path prefix, like `PUBLIC_URL=https://host/comments`.
     pub fn new_with_base_path(base: &str) -> Self {
+        Self::with_options(base, None, None)
+    }
+
+    pub fn new_with_discord(webhook_url: String, user_id: &str) -> Self {
+        Self::with_options("", Some(webhook_url), Some(user_id.to_owned()))
+    }
+
+    fn with_options(
+        base: &str,
+        discord_webhook_url: Option<String>,
+        discord_notify_user_id: Option<String>,
+    ) -> Self {
         let dir = TempDir::new().expect("temp dir");
         let db_path = dir.path().join("comments.db");
         let config = Config {
@@ -75,6 +87,8 @@ impl TestApp {
             trust_proxy: true,
             moderate_links: true,
             pending_keywords: vec!["casino".to_owned()],
+            discord_webhook_url,
+            discord_notify_user_id,
         };
         let state = AppState::new(config).expect("create app state");
         let router = build_router(state.clone());
