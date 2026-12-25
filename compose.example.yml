@@ -3,6 +3,9 @@ services:
     image: ghcr.io/mdberkey/blog-comments:latest
     container_name: comments
     restart: unless-stopped
+    environment:
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      - DISCORD_NOTIFY_USER_ID=${DISCORD_NOTIFY_USER_ID:-}
     # `format: raw` keeps Compose from interpolating `$` in the argon2 PHC
     # hash, which would corrupt ADMIN_PASSWORD_HASH.
     env_file:

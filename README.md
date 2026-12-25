@@ -48,6 +48,8 @@ the process.
 | `ADMIN_USER` | `admin` | Basic auth user. |
 | `ADMIN_PASSWORD_HASH` | required | argon2id PHC string from `hash-password`. |
 | `SECRET_KEY` | required | 64 hex characters. Signs tokens and hashes IPs. |
+| `DISCORD_WEBHOOK_URL` | unset | Discord webhook URL for new-comment alerts. Must be set together with `DISCORD_NOTIFY_USER_ID`; leave both unset to disable alerts. |
+| `DISCORD_NOTIFY_USER_ID` | unset | Numeric Discord user ID to mention in new-comment alerts. No default; must be set with `DISCORD_WEBHOOK_URL`. |
 | `TRUST_PROXY` | `true` | Trust the rightmost `X-Forwarded-For` entry. |
 | `MODERATE_LINKS` | `false` | Hold comments containing an `http(s)` URL. |
 | `PENDING_KEYWORDS` | empty | Comma-separated case-insensitive substrings that force moderation. |
@@ -63,6 +65,26 @@ printf '%s\n' "$PW" | cargo run -- hash-password
 `$proxy_add_x_forwarded_for` appends and a client cannot forge. Set it to false
 if the service is reachable directly. Changing `SECRET_KEY` invalidates every
 outstanding form and admin token.
+
+## Discord alerts
+
+When both `DISCORD_WEBHOOK_URL` and `DISCORD_NOTIFY_USER_ID` are set, every
+successfully stored comment sends a Discord webhook alert, whether the comment
+is visible or held for moderation. Rejected, rate-limited, and honeypot
+submissions send nothing. Each alert mentions `<@DISCORD_NOTIFY_USER_ID>`, names
+the author, links the blog post and thread page, and includes a body excerpt
+with whitespace collapsed and a 180-character limit. The payload mirrors a
+simple curl notifier: `content` plus
+`allowed_mentions: {"parse": [], "users": ["<ID>"]}`, so only that user is
+pinged even when the comment text contains other mentions.
+
+The alert is spawned after the comment is committed and is never awaited by
+the request. A slow, failing, or misconfigured webhook neither delays nor fails
+comment creation; non-2xx responses and network errors are logged without the
+webhook URL or response body. The webhook URL is never printed. Keep it out of
+git and pass it from the deployment environment; `compose.example.yml` forwards
+`DISCORD_WEBHOOK_URL` and `DISCORD_NOTIFY_USER_ID` from the Compose root `.env`
+instead of storing them in `comments.env`.
 
 ## Local development
 
@@ -122,7 +144,10 @@ TRUST_PROXY=true
 ```
 
 The argon2 hash contains `$`, so the example uses the long `env_file` form with
-`format: raw`; otherwise Compose truncates the hash.
+`format: raw`; otherwise Compose truncates the hash. To enable Discord alerts,
+set `DISCORD_WEBHOOK_URL` and `DISCORD_NOTIFY_USER_ID` in the shell or Compose
+root `.env` that Compose loads; `compose.example.yml` forwards both with
+`${...}` interpolation so they do not need to be duplicated in `comments.env`.
 
 In Nginx Proxy Manager, proxy the service. For a dedicated host, point the host
 at `comments:8080`, attach a Let's Encrypt certificate, and set the body limit

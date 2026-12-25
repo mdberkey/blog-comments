@@ -61,6 +61,8 @@ pub struct Config {
     pub moderate_links: bool,
     /// Comma separated, case-insensitive substrings that force moderation.
     pub pending_keywords: Vec<String>,
+    pub discord_webhook_url: Option<String>,
+    pub discord_notify_user_id: Option<String>,
 }
 
 /// Never print the signing key or the admin hash.
@@ -79,6 +81,11 @@ impl fmt::Debug for Config {
             .field("trust_proxy", &self.trust_proxy)
             .field("moderate_links", &self.moderate_links)
             .field("pending_keywords", &self.pending_keywords)
+            .field(
+                "discord_webhook_url",
+                &self.discord_webhook_url.as_ref().map(|_| "[redacted]"),
+            )
+            .field("discord_notify_user_id", &self.discord_notify_user_id)
             .finish()
     }
 }
@@ -150,6 +157,18 @@ impl Config {
             ));
         }
 
+        let discord_webhook_url = optional_env("DISCORD_WEBHOOK_URL")
+            .map(|raw| validate_webhook_url(&raw))
+            .transpose()?;
+        let discord_notify_user_id = optional_env("DISCORD_NOTIFY_USER_ID")
+            .map(|raw| validate_discord_user_id(&raw))
+            .transpose()?;
+        if discord_webhook_url.is_some() != discord_notify_user_id.is_some() {
+            return Err(ConfigError::new(
+                "DISCORD_WEBHOOK_URL and DISCORD_NOTIFY_USER_ID must be set together",
+            ));
+        }
+
         Ok(Self {
             bind_addr,
             database_path,
@@ -163,6 +182,8 @@ impl Config {
             trust_proxy,
             moderate_links,
             pending_keywords,
+            discord_webhook_url,
+            discord_notify_user_id,
         })
     }
 
@@ -269,6 +290,37 @@ fn validate_url(name: &str, raw: String, allow_path: bool) -> Result<String, Con
     Ok(value.to_owned())
 }
 
+fn validate_webhook_url(raw: &str) -> Result<String, ConfigError> {
+    let value = raw.trim();
+    let Some(rest) = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+    else {
+        return Err(ConfigError::new(
+            "DISCORD_WEBHOOK_URL must be an absolute http(s) URL",
+        ));
+    };
+    if rest.is_empty()
+        || rest.starts_with('/')
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(ConfigError::new(
+            "DISCORD_WEBHOOK_URL must include a host and no whitespace",
+        ));
+    }
+    Ok(value.to_owned())
+}
+
+fn validate_discord_user_id(raw: &str) -> Result<String, ConfigError> {
+    let id = raw.trim();
+    if id.is_empty() || id.len() > 32 || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ConfigError::new(
+            "DISCORD_NOTIFY_USER_ID must be a numeric Discord user ID",
+        ));
+    }
+    Ok(id.to_owned())
+}
+
 fn validate_password_hash(raw: &str) -> Result<(), ConfigError> {
     let hash = PasswordHash::new(raw)
         .map_err(|_| ConfigError::new("ADMIN_PASSWORD_HASH must be an argon2 PHC string"))?;
@@ -347,5 +399,50 @@ mod tests {
         assert!(base_path_from_url("https://example.com/a/../b").is_err());
         assert!(base_path_from_url("https://example.com/a b").is_err());
         assert!(base_path_from_url("https://example.com/a%2fb").is_err());
+    }
+
+    #[test]
+    fn validates_discord_settings() {
+        assert_eq!(
+            validate_webhook_url(" https://discord.com/api/webhooks/1/token ").unwrap(),
+            "https://discord.com/api/webhooks/1/token"
+        );
+        assert!(validate_webhook_url("https:///missing-host").is_err());
+        assert!(validate_webhook_url("not-a-url").is_err());
+        assert!(validate_webhook_url("https://discord.test/a b").is_err());
+        assert!(validate_webhook_url("https://discord.test/a\nb").is_err());
+        assert_eq!(
+            validate_discord_user_id(" 123456789012345678 ").unwrap(),
+            "123456789012345678"
+        );
+        assert!(validate_discord_user_id("").is_err());
+        assert!(validate_discord_user_id("<@123>").is_err());
+        assert!(validate_discord_user_id("123abc").is_err());
+        assert!(validate_discord_user_id(&"1".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn debug_redacts_discord_webhook_url() {
+        let config = Config {
+            bind_addr: "127.0.0.1:8080".parse().unwrap(),
+            database_path: PathBuf::from("/tmp/comments.db"),
+            public_url: "https://comments.test".into(),
+            base_path: String::new(),
+            site_origin: "https://blog.test".into(),
+            site_css_url: "https://blog.test/style.css".into(),
+            admin_user: "admin".into(),
+            admin_password_hash: "secret-hash".into(),
+            secret_key: [5; 32],
+            trust_proxy: true,
+            moderate_links: false,
+            pending_keywords: Vec::new(),
+            discord_webhook_url: Some("https://discord.test/api/webhooks/1/secret-token".into()),
+            discord_notify_user_id: Some("123456789012345678".into()),
+        };
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("secret-token"));
+        assert!(!debug.contains("discord.test"));
+        assert!(!debug.contains("secret-hash"));
+        assert!(debug.contains("[redacted]"));
     }
 }
