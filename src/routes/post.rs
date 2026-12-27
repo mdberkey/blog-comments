@@ -14,6 +14,7 @@ use super::{
 };
 use crate::db::{self, CreateOutcome};
 use crate::models::{CommentStatus, NewComment};
+use crate::notify::CommentAlert;
 use crate::security::{ClientIp, X_FRAGMENT};
 use crate::spam;
 
@@ -270,6 +271,19 @@ pub async fn create_comment(
             .await;
         }
     };
+
+    if let Some(notifier) = state.notifier.clone() {
+        let cfg = state.cfg.clone();
+        let alert = CommentAlert {
+            page: new_comment.page,
+            author: new_comment.author,
+            body: new_comment.body,
+            status: new_comment.status,
+        };
+        tokio::spawn(async move {
+            notifier.notify_comment(&cfg, alert).await;
+        });
+    }
 
     let notice = if status == CommentStatus::Pending {
         "Your comment is awaiting moderation and will appear after review.".to_owned()

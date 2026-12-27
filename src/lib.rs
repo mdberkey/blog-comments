@@ -4,6 +4,7 @@
 pub mod config;
 pub mod db;
 pub mod models;
+pub mod notify;
 pub mod render;
 pub mod routes;
 pub mod security;

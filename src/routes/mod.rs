@@ -26,6 +26,7 @@ use tracing::Level;
 use crate::config::Config;
 use crate::db;
 use crate::models::{AdminComment, Comment, CommentStatus, RenderedComment};
+use crate::notify::DiscordNotifier;
 use crate::render::{self, Html};
 use crate::security::{
     admin_auth_middleware, build_security_headers, client_ip_middleware, cors_layer,
@@ -39,6 +40,7 @@ pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
     pub signer: Arc<Signer>,
     pub security_headers: Arc<HeaderMap>,
+    pub notifier: Option<Arc<DiscordNotifier>>,
 }
 
 impl AppState {
@@ -46,11 +48,13 @@ impl AppState {
         let connection = db::open(&config.database_path)?;
         let signer = Signer::new(config.secret_key);
         let security_headers = build_security_headers(&config);
+        let notifier = DiscordNotifier::from_config(&config).map(Arc::new);
         Ok(Self {
             cfg: Arc::new(config),
             db: Arc::new(Mutex::new(connection)),
             signer: Arc::new(signer),
             security_headers: Arc::new(security_headers),
+            notifier,
         })
     }
 
